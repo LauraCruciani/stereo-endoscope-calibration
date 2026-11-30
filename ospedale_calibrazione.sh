@@ -24,7 +24,7 @@ CODE="$(cd "$(dirname "$0")" && pwd)"
 DATA=${DATA:-"$HOME/calibrazione_dati"}
 CAM_LEFT=${CAM_LEFT:-2}
 CAM_RIGHT=${CAM_RIGHT:-4}
-FOURCC=${FOURCC:-}
+FOURCC=${FOURCC-MJPG}   # MJPG = 1080p a 25-30 fps; FOURCC= usa il formato del converter (YUYV, 10 fps)
 WIDTH=${WIDTH:-1920}
 HEIGHT=${HEIGHT:-1080}
 FPS=${FPS:-25}
@@ -80,14 +80,14 @@ elenco_camere() {
     done
 }
 
-fourcc_arg() { [ -n "$FOURCC" ] && echo "--capture-fourcc $FOURCC"; }
+fourcc_arg() { echo "--capture-fourcc ${FOURCC:-default}"; }
 
 test_camere() {
     echo; echo "Dispositivi video:"; elenco_camere
     echo "Test SX=/dev/video$CAM_LEFT DX=/dev/video$CAM_RIGHT a ${WIDTH}x${HEIGHT}@${FPS}${FOURCC:+ ($FOURCC)}:"
     python "$CODE/strumenti_ospedale.py" test-camere --cam-left "$CAM_LEFT" --cam-right "$CAM_RIGHT" \
         --width "$WIDTH" --height "$HEIGHT" --fps "$FPS" \
-        ${FOURCC:+--fourcc "$FOURCC"} --out "$OUT" && verde "Camere OK" || rosso "Camere NON OK (vedi sopra)"
+        --fourcc "${FOURCC:-default}" --out "$OUT" && verde "Camere OK" || rosso "Camere NON OK (vedi sopra)"
 }
 
 MIN_STEREO=10   # coppie stereo minime per calibrare (come --min-views di calibra_stereo.py)
@@ -214,7 +214,7 @@ while true; do
     for t in "${TARGETS[@]}"; do IFS='|' read -r k _ _ desc <<<"$t"; echo "  $k) Acquisisci solo: $desc"; done
     echo "  c) Calibra sessioni gia' acquisite (singole o unite)"
     echo "  r) Riepilogo di tutte le calibrazioni di oggi"
-    echo "  t) Test camere          s) Scambia SX/DX          m) MJPG on/off (banda USB)"
+    echo "  t) Test camere          s) Scambia SX/DX          m) MJPG on/off (velocita'/banda USB)"
     echo "  q) Esci"
     read -r -p "> " choice
     case "$choice" in

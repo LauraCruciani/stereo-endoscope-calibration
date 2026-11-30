@@ -105,7 +105,7 @@ python acquisisci_calibrazione.py --board 7x10@8 --cam-left 4 --cam-right 2
 | `--charuco QXxQY@square_mm:marker_mm[:DICT]` | ChArUco, number of **squares** (e.g. `8x11@8:6`, default dictionary `DICT_4X4_50`) |
 | `--board COLxROW@square_mm` | chessboard, number of **inner corners** (a board of 8×11 squares is `7x10`) |
 | `--width/--height/--fps` | capture format (default 1920×1080 @ 25) |
-| `--capture-fourcc MJPG` | ask the grabbers for MJPG, if two raw streams don't fit the USB bandwidth |
+| `--capture-fourcc MJPG\|default` | pixel format asked to the grabbers. Default MJPG: 1080p at 25–30 fps, where raw YUYV over USB2 is limited to about 10 fps. If a grabber can't deliver MJPG, both fall back to their default format |
 | `--codec mp4v\|MJPG\|FFV1` | video codec (kept views are always saved as lossless PNG) |
 | `--roi X Y W H` | useful image area for the coverage grid (default: automatic, black borders excluded) |
 | `--target-views`, `--cell-views` | stereo views required (20) and views per grid cell (3) |

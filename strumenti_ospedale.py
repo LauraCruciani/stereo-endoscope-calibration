@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Strumenti per ospedale_calibrazione.sh.
 
-  test-camere  --cam-left 2 --cam-right 4 --out DIR [--fourcc MJPG]
+  test-camere  --cam-left 2 --cam-right 4 --out DIR [--fourcc MJPG|default]
       apre le due camere a 1920x1080@25 per 4 s: risoluzione/fps reali, grab falliti, anteprima JPG
   riepilogo    DIR
       tabella di tutte le calibrazioni (report.json) trovate sotto DIR
@@ -22,24 +22,45 @@ def fourcc_str(v):
 def test_camere(a):
     import cv2
     import numpy as np
-    caps = []
-    for cam in (a.cam_left, a.cam_right):
-        dev = f'/dev/video{cam}'
-        name = Path(f'/sys/class/video4linux/video{cam}/name')
-        label = name.read_text().strip() if name.exists() else '?'
-        cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            print(f'  [ERRORE] {dev} ({label}) non si apre')
+    def apri(fourcc, verbose):
+        caps = []
+        for cam in (a.cam_left, a.cam_right):
+            dev = f'/dev/video{cam}'
+            name = Path(f'/sys/class/video4linux/video{cam}/name')
+            label = name.read_text().strip() if name.exists() else '?'
+            cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+            if not cap.isOpened():
+                print(f'  [ERRORE] {dev} ({label}) non si apre')
+                return None
+            if fourcc:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, a.width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, a.height)
+            cap.set(cv2.CAP_PROP_FPS, a.fps)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if verbose:
+                print(f'  {dev:12s} {label:40s} {int(cap.get(3))}x{int(cap.get(4))} @ {cap.get(5):g} fps  '
+                      f'formato {fourcc_str(cap.get(cv2.CAP_PROP_FOURCC))}')
+            caps.append(cap)
+        return caps
+
+    fourcc = None if str(a.fourcc).lower() in ('', 'default', 'none') else a.fourcc
+    caps = apri(fourcc, verbose=not fourcc)
+    if caps is None:
+        return 1
+    if fourcc:
+        got = [fourcc_str(c.get(cv2.CAP_PROP_FOURCC)) for c in caps]
+        if not all(c.read()[0] for c in caps) or any(g.upper() != fourcc.upper() for g in got):
+            print(f'  [ATTENZIONE] formato {fourcc} non disponibile (ottenuto {got}): uso il default dei converter')
+            for c in caps:
+                c.release()
+            caps = apri(None, verbose=True)
+        else:
+            for c in caps:
+                c.release()
+            caps = apri(fourcc, verbose=True)
+        if caps is None:
             return 1
-        if a.fourcc:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*a.fourcc))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, a.width)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, a.height)
-        cap.set(cv2.CAP_PROP_FPS, a.fps)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        print(f'  {dev:12s} {label:40s} {int(cap.get(3))}x{int(cap.get(4))} @ {cap.get(5):g} fps  '
-              f'formato {fourcc_str(cap.get(cv2.CAP_PROP_FOURCC))}')
-        caps.append(cap)
     fail = None
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < 1.5 and fail is None:   # riscaldamento (auto-esposizione)
@@ -56,7 +77,7 @@ def test_camere(a):
     if fail is not None:
         bad = [f'video{c}' for c, o in zip((a.cam_left, a.cam_right), fail) if not o]
         print(f'  [ERRORE] grab fallito su {bad} dopo {n} coppie: probabile BANDA USB -> porte USB diverse '
-              f'oppure riprova con FOURCC=MJPG')
+              f'oppure prova un altro formato (tasto m)')
         return 1
     imgs = [c.retrieve()[1] for c in caps]
     for c in caps:
@@ -116,7 +137,7 @@ def main():
     t.add_argument('--width', type=int, default=1920)
     t.add_argument('--height', type=int, default=1080)
     t.add_argument('--fps', type=float, default=25)
-    t.add_argument('--fourcc', default=None)
+    t.add_argument('--fourcc', default='MJPG', help='"default" = formato del converter')
     t.add_argument('--out', required=True)
     r = sub.add_parser('riepilogo')
     r.add_argument('dir')

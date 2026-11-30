@@ -53,7 +53,8 @@ video, viste PNG, calibrazioni, il log del terminale e una copia del codice usat
 ## C. Avvio e test delle camere (automatico all'avvio dello script)
 
 - [ ] Risoluzione **1920x1080** su entrambe, circa **25 fps**, nessun errore di grab
-- [ ] Se compare un errore di banda USB: `m` (MJPG) e poi `t` (ripeti il test); oppure cambia porta USB
+- [ ] Il formato di default è **MJPG** (circa 25 fps). Se il test dice YUYV e circa 10 fps, MJPG non è disponibile:
+      va bene lo stesso per la calibrazione. Se c'è un errore di grab: cambia porta USB, oppure `m` e poi `t`
 - [ ] Immagini non nere (sorgente giusta sul converter?)
 - [ ] **SX e DX giuste**: avvicina la punta di una penna all'endoscopio. Nell'immagine **destra** la penna deve
       apparire **più a sinistra** che nell'immagine sinistra. Se è al contrario premi `s` (scambia), poi `t`.

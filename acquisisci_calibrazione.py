@@ -78,8 +78,9 @@ def parse_args():
     p.add_argument('--width', type=int, default=1920)
     p.add_argument('--height', type=int, default=1080)
     p.add_argument('--fps', type=float, default=25)
-    p.add_argument('--capture-fourcc', default=None,
-                   help='forza il formato del converter (es. MJPG, YUYV); default: quello del dispositivo')
+    p.add_argument('--capture-fourcc', default='MJPG',
+                   help='formato chiesto ai converter (default MJPG: 1080p a 25-30 fps; YUYV su USB2 arriva a 10 fps). '
+                        'Se non funziona si torna da soli al formato del converter; "default" = non chiederlo')
     p.add_argument('--codec', choices=['mp4v', 'MJPG', 'FFV1'], default='mp4v',
                    help='mp4v (.mp4, come la pipeline) | MJPG (.avi, meno compresso) | FFV1 (.avi lossless, pesante)')
     p.add_argument('--left-video', type=Path, help='modalita\' revisione: video sinistro gia\' registrato')
@@ -117,6 +118,11 @@ def parse_args():
 
 
 # ----------------------------------------------------------------------------- sorgenti di frame
+def fourcc_name(value):
+    value = int(value)
+    return ''.join(chr((value >> 8 * i) & 255) for i in range(4))
+
+
 class LiveStereoSource:
     """Unico proprietario delle due VideoCapture: registra OGNI coppia, poi la pubblica."""
 
@@ -126,24 +132,24 @@ class LiveStereoSource:
             if not Path(dev).exists():
                 present = sorted(str(p) for p in Path('/dev').glob('video*'))
                 raise SystemExit(f'[ERRORE] {dev} non esiste. Dispositivi presenti: {present}')
-        self.caps = []
-        for dev in self.devices:
-            cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
-            if not cap.isOpened():
-                raise SystemExit(f'[ERRORE] impossibile aprire {dev}')
-            if args.capture_fourcc:
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*args.capture_fourcc))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
-            cap.set(cv2.CAP_PROP_FPS, args.fps)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            self.caps.append(cap)
+        fourcc = None if str(args.capture_fourcc).lower() in ('', 'default', 'none') else args.capture_fourcc
+        self.caps = self._open(cv2, args, fourcc)
+        if fourcc:
+            got = [fourcc_name(c.get(cv2.CAP_PROP_FOURCC)) for c in self.caps]
+            frames_ok = all(c.read()[0] for c in self.caps)
+            if not frames_ok or any(g.upper() != fourcc.upper() for g in got):
+                print(f'[ATTENZIONE] formato {fourcc} non disponibile (ottenuto {got}, frame ok={frames_ok}): '
+                      'uso il formato di default dei converter', flush=True)
+                for c in self.caps:
+                    c.release()
+                self.caps = self._open(cv2, args, None)
         self.meta = []
         for dev, cap in zip(self.devices, self.caps):
             m = {'device': dev, 'width': int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
-                 'height': int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), 'fps': cap.get(cv2.CAP_PROP_FPS)}
+                 'height': int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), 'fps': cap.get(cv2.CAP_PROP_FPS),
+                 'fourcc': fourcc_name(cap.get(cv2.CAP_PROP_FOURCC))}
             self.meta.append(m)
-            print(f"[CAPTURE] {dev}: {m['width']}x{m['height']} @ {m['fps']:g} fps", flush=True)
+            print(f"[CAPTURE] {dev}: {m['width']}x{m['height']} @ {m['fps']:g} fps, formato {m['fourcc']}", flush=True)
             if (m['width'], m['height']) != (args.width, args.height):
                 print(f'[ATTENZIONE] {dev} non fornisce {args.width}x{args.height}', flush=True)
         rates = [m['fps'] for m in self.meta]
@@ -160,6 +166,21 @@ class LiveStereoSource:
         self.recorded = 0
         self.t_first = self.t_last = None
         self.thread = threading.Thread(target=self._run, name='recorder', daemon=True)
+
+    def _open(self, cv2, args, fourcc):
+        caps = []
+        for dev in self.devices:
+            cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+            if not cap.isOpened():
+                raise SystemExit(f'[ERRORE] impossibile aprire {dev}')
+            if fourcc:                     # il formato va chiesto PRIMA della risoluzione
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+            cap.set(cv2.CAP_PROP_FPS, args.fps)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            caps.append(cap)
+        return caps
 
     def start(self):
         self.thread.start()
@@ -183,7 +204,7 @@ class LiveStereoSource:
                             raise RuntimeError(f'grab fallito su {which} al primo frame. Se da sole le camere funzionano '
                                                'e' "' probabilmente la banda USB: collega i due converter a porte/"
                                                'controller USB diversi (non allo stesso hub), oppure riduci '
-                                               '--width/--height/--fps o prova --capture-fourcc MJPG')
+                                               '--width/--height/--fps')
                         raise RuntimeError(f'grab fallito su {which} (converter scollegato?)')
                     ok_l, img_l = cap_l.retrieve()
                     ok_r, img_r = cap_r.retrieve()
@@ -393,6 +414,7 @@ class CoverageAnalyzer:
         self.stop_event = threading.Event()
         self.last_accept_t = -1e9
         self._last_squares_check = -1e9
+        self._seen_boards = set()      # bersagli trovati almeno una volta in questa sessione
         self.analysis_ms = 0.0
         self.thread = threading.Thread(target=self._run, name='analyzer', daemon=True)
 
@@ -474,6 +496,7 @@ class CoverageAnalyzer:
                     found[eye] = res
             if found:
                 board = b
+                self._seen_boards.add(b.name)
                 if b is not self.boards[0]:            # prova prima l'ultimo trovato
                     self.boards.remove(b)
                     self.boards.insert(0, b)
@@ -552,7 +575,10 @@ class CoverageAnalyzer:
         e una riga in meno, la si corregge (stesso lato in mm) e lo si dice."""
         for b in list(self.boards):
             spec = b.spec()
-            if b.type != 'chessboard' or b.cols < 4 or b.rows < 4 or spec.get('corrected_from'):
+            # solo se questo bersaglio non e' MAI stato trovato: una scacchiera vista in parte contiene
+            # griglie piu' piccole, e "correggerla" darebbe sottogriglie diverse nelle due camere
+            if (b.type != 'chessboard' or b.cols < 4 or b.rows < 4 or spec.get('corrected_from')
+                    or b.name in self._seen_boards):
                 continue
             name = f'{b.cols - 1}x{b.rows - 1}' + (f'@{b.square_mm:g}' if b.square_mm else '')
             fixed = make_board({**spec, 'name': name, 'cols': b.cols - 1, 'rows': b.rows - 1, 'corrected_from': b.name})
