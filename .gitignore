@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+acquisizioni/
+config.local.sh
+*.mp4
+*.avi
